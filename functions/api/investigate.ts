@@ -5,10 +5,12 @@ import { nanoid } from 'nanoid'
 import { chat, type AIProvider } from '../../lib/ai'
 import { parseLogs } from '../../lib/logParser'
 import { KVInvestigationRepository, type KVNamespaceLike } from '../../lib/storage/kv'
-import type { Investigation, AiAnalysis, Severity } from '../../lib/types'
+import type { Investigation, AiAnalysis, Severity, Confidence } from '../../lib/types'
 
 const MAX_LOG_CHARS = 200_000
 const MAX_TITLE_CHARS = 120
+const SEVERITIES: Severity[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+const CONFIDENCES: Confidence[] = ['LOW', 'MEDIUM', 'HIGH']
 
 const SYSTEM_PROMPT = `You are an expert digital signage QA and support engineer. Analyze these log events and return a JSON object:
 {
@@ -42,8 +44,14 @@ export const onRequestPost = async (context: {
   request: Request
   env: { SIGNAGE_KV: KVNamespaceLike }
 }): Promise<Response> => {
-  const body = (await context.request.json()) as { logs: string; title?: string }
-  if (!body.logs?.trim()) return json({ error: 'logs required' }, 400)
+  let body: { logs?: unknown; title?: unknown }
+  try {
+    body = (await context.request.json()) as { logs?: unknown; title?: unknown }
+  } catch {
+    return json({ error: 'invalid JSON body' }, 400)
+  }
+  if (typeof body?.logs !== 'string' || !body.logs.trim()) return json({ error: 'logs required' }, 400)
+  if (body.title !== undefined && typeof body.title !== 'string') return json({ error: 'title must be a string' }, 400)
   if (body.logs.length > MAX_LOG_CHARS) return json({ error: `logs must be ${MAX_LOG_CHARS} characters or fewer` }, 413)
   if (body.title && body.title.length > MAX_TITLE_CHARS) return json({ error: `title must be ${MAX_TITLE_CHARS} characters or fewer` }, 400)
 
@@ -71,8 +79,20 @@ export const onRequestPost = async (context: {
         .map((e) => `[${e.level}][${e.category}] ${e.timestamp ?? 'no-ts'}: ${e.message}`)
         .join('\n')
       const aiRaw = await chat(SYSTEM_PROMPT, `Log events (${events.length} total):\n${eventsText}`, { provider, apiKey })
-      const parsed = JSON.parse(aiRaw) as AiAnalysis
-      analysis = { ...parsed, severity: parsed.severity ?? severity }
+      // AI output is shaped by untrusted log text: keep only well-typed fields.
+      const parsed = JSON.parse(aiRaw) as Partial<Record<keyof AiAnalysis, unknown>>
+      const str = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v : fallback)
+      analysis = {
+        rootCause: str(parsed.rootCause, analysis.rootCause),
+        customerReply: str(parsed.customerReply, analysis.customerReply),
+        developerNotes: str(parsed.developerNotes, analysis.developerNotes),
+        affectedSystem: str(parsed.affectedSystem, analysis.affectedSystem),
+        recommendedSteps: Array.isArray(parsed.recommendedSteps)
+          ? parsed.recommendedSteps.filter((x): x is string => typeof x === 'string')
+          : analysis.recommendedSteps,
+        confidence: CONFIDENCES.includes(parsed.confidence as Confidence) ? (parsed.confidence as Confidence) : analysis.confidence,
+        severity: SEVERITIES.includes(parsed.severity as Severity) ? (parsed.severity as Severity) : severity,
+      }
     } catch {
       // keep defaults
     }
