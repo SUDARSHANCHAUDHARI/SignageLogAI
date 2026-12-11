@@ -3,6 +3,7 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import type { Investigation } from '@/lib/types'
+import { escapeMd } from '@/lib/markdown'
 
 const SEVERITY_STYLE: Record<string, string> = {
   LOW: 'text-green-400 bg-green-400/10 border-green-400/20',
@@ -21,26 +22,26 @@ const LEVEL_COLOR: Record<string, string> = {
 }
 
 function exportMarkdown(inv: Investigation) {
-  const md = `# Investigation: ${inv.title}
+  const md = `# Investigation: ${escapeMd(inv.title)}
 
-**Severity:** ${inv.severity}
-**Affected System:** ${inv.affectedSystem}
+**Severity:** ${escapeMd(inv.severity)}
+**Affected System:** ${escapeMd(inv.affectedSystem)}
 **Date:** ${new Date(inv.createdAt).toLocaleString()}
 
 ## Root Cause
-${inv.rootCause}
+${escapeMd(inv.rootCause)}
 
 ## Customer Reply
-${inv.customerReply}
+${escapeMd(inv.customerReply)}
 
 ## Recommended Steps
-${inv.recommendedSteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}
+${inv.recommendedSteps.map((s, i) => `${i + 1}. ${escapeMd(s)}`).join('\n')}
 
 ## Developer Notes
-${inv.developerNotes}
+${escapeMd(inv.developerNotes)}
 
 ## Event Timeline
-${inv.events.map((e) => `- [${e.level}][${e.category}] ${e.timestamp ?? ''}: ${e.message}`).join('\n')}
+${inv.events.map((e) => `- \\[${e.level}\\]\\[${e.category}\\] ${escapeMd(e.timestamp)}: ${escapeMd(e.message)}`).join('\n')}
 `
   const blob = new Blob([md], { type: 'text/markdown' })
   const a = document.createElement('a')
@@ -56,7 +57,7 @@ function InvestigationDetailView() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    fetch(`/api/investigations/${id}`)
+    fetch(`/api/investigations/${encodeURIComponent(id)}`)
       .then((r) => r.json())
       .then((data: Investigation & { error?: string }) => {
         if (data.error) setError(data.error)
